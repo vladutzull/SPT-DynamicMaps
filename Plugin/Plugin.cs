@@ -22,7 +22,6 @@ namespace DynamicMaps
     [BepInDependency("com.fika.core", BepInDependency.DependencyFlags.SoftDependency)]
     [BepInDependency("com.fika.headless", BepInDependency.DependencyFlags.SoftDependency)]
     [BepInDependency("com.terkoiz.freecam", BepInDependency.DependencyFlags.SoftDependency)]
-    [BepInIncompatibility("com.blackhawk.dynamicmapsextended")]
     public class Plugin : BaseUnityPlugin
     {
         public const int TarkovVersion = 40743;
