@@ -38,7 +38,7 @@ namespace DynamicMaps.UI.Components
         {
             var go = UIUtils.CreateUIGameObject(parent, name);
             go.AddComponent<Canvas>();
-            go.AddComponent<GraphicRaycaster>();
+            go.AddComponent<GraphicRaycaster>().enabled = false;
 
             var view = go.AddComponent<MapView>();
             return view;
@@ -84,6 +84,17 @@ namespace DynamicMaps.UI.Components
             return marker;
         }
 
+        public MapMarker ReplaceWithStaticMarker(TransformMapMarker moving, MapMarkerDef markerDef)
+        {
+            markerDef.Position = moving.Position;
+            
+            var marker = MapMarker.Create(MapMarkerContainer, markerDef, moving.Size, -CoordinateRotation, 1f/_zoomCurrent);
+            AddMapMarker(marker);
+            RemoveMapMarker(moving);
+            
+            return marker;
+        }
+
         public TransformMapMarker AddTransformMarker(Transform followingTransform, string markerName, string category, Color color,
                                                      string imagePath, Vector2 size, Sprite sprite = null)
         {
@@ -98,9 +109,9 @@ namespace DynamicMaps.UI.Components
             return AddTransformMarker(followingTransform, markerName, category, color, null, MarkerSize, sprite);
         }
 
-        public PlayerMapMarker AddPlayerMarker(IPlayer player, string category, Color color, string imagePath)
+        public PlayerMapMarker AddPlayerMarker(IPlayer player, string category, Color color, string imagePath, bool useViewpoint = false)
         {
-            var marker = PlayerMapMarker.Create(player, MapMarkerContainer, imagePath, color, category, MarkerSize, -CoordinateRotation, 1f/_zoomCurrent);
+            var marker = PlayerMapMarker.Create(player, MapMarkerContainer, imagePath, color, category, MarkerSize, -CoordinateRotation, 1f/_zoomCurrent, useViewpoint);
             AddMapMarker(marker);
             return marker;
         }
@@ -337,11 +348,23 @@ namespace DynamicMaps.UI.Components
 
         private MapLayer FindMatchingLayerByCoordinate(Vector3 coordinate)
         {
-            // if multiple matching, use the one with the lowest bound volume
-            // this might be expensive to compute with lots of layers and bounds
-            return _layers.Where(l => l.IsCoordinateInLayer(coordinate))
-                          .OrderBy(l => l.GetMatchingBoundVolume(coordinate))
-                          .FirstOrDefault();
+            MapLayer bestLayer = null;
+            var smallestVolume = float.MaxValue;
+
+            foreach (var layer in _layers)
+            {
+                if (!layer.IsCoordinateInLayer(coordinate))
+                    continue;
+
+                var volume = layer.GetMatchingBoundVolume(coordinate);
+                if (volume < smallestVolume)
+                {
+                    smallestVolume = volume;
+                    bestLayer = layer;
+                }
+            }
+
+            return bestLayer;
         }
 
         private void UpdateLayerBound(ILayerBound bound)

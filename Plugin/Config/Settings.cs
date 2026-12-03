@@ -56,7 +56,7 @@ namespace DynamicMaps.Config
         public static ConfigEntry<bool> ShowDroppedBackpackInRaid;
         public static ConfigEntry<bool> ShowWishListItemsInRaid;
         public static ConfigEntry<bool> ShowWishListItemsInContainers;
-        public static ConfigEntry<bool> ShowBTRInRaid;
+        public static ConfigEntry<bool> ShowBtrInRaid;
         public static ConfigEntry<bool> ShowAirdropsInRaid;
         public static ConfigEntry<bool> ShowHiddenStashesInRaid;
         public static ConfigEntry<bool> ShowFriendlyCorpsesInRaid;
@@ -100,7 +100,13 @@ namespace DynamicMaps.Config
 
         private const string MiniMapTitle = "5. Mini-map";
         public static ConfigEntry<bool> MiniMapEnabled;
+        public static ConfigEntry<EMiniMapShape> MiniMapShape;
+        public static ConfigEntry<float> MiniMapSquareOutlineSize;
+        public static ConfigEntry<float> MiniMapCircleOutlineSize;
         public static ConfigEntry<EMiniMapPosition> MiniMapPosition;
+        public static ConfigEntry<KeyboardShortcut> MiniMapPositionHotkey;
+        public static ConfigEntry<float> MiniMapCustomPositionX;
+        public static ConfigEntry<float> MiniMapCustomPositionY;
         public static ConfigEntry<float> MiniMapSizeX;
         public static ConfigEntry<float> MiniMapSizeY;
         public static ConfigEntry<float> MiniMapScreenOffsetX;
@@ -448,13 +454,13 @@ namespace DynamicMaps.Config
             ConfigEntries.Add(ShowWishListItemsInContainers = config.Bind(
                 DynamicMarkerTitle,
                 "Show wish listed items in containers In Raid",
-                false,
+                true,
                 new ConfigDescription(
                     "Shows wish listed items inside containers without searching them",
                     null,
                     new ConfigurationManagerAttributes())));
 
-            ConfigEntries.Add(ShowBTRInRaid = config.Bind(
+            ConfigEntries.Add(ShowBtrInRaid = config.Bind(
                 DynamicMarkerTitle,
                 "Show BTR In Raid",
                 true,
@@ -713,6 +719,33 @@ namespace DynamicMaps.Config
                     "Enable the mini-map",
                     null,
                     new ConfigurationManagerAttributes())));
+
+            ConfigEntries.Add(MiniMapShape = config.Bind(
+                MiniMapTitle,
+                "Mini-map shape",
+                EMiniMapShape.Square,
+                new ConfigDescription(
+                    "Shape of the mini-map",
+                    null,
+                    new ConfigurationManagerAttributes())));
+
+            ConfigEntries.Add(MiniMapSquareOutlineSize = config.Bind(
+                MiniMapTitle,
+                "Square outline size",
+                2f,
+                new ConfigDescription(
+                    "Width of the square mini-map outline",
+                    new AcceptableValueRange<float>(0f, 10f),
+                    new ConfigurationManagerAttributes())));
+
+            ConfigEntries.Add(MiniMapCircleOutlineSize = config.Bind(
+                MiniMapTitle,
+                "Circle outline size",
+                3f,
+                new ConfigDescription(
+                    "Width of the circle mini-map outline",
+                    new AcceptableValueRange<float>(0f, 10f),
+                    new ConfigurationManagerAttributes())));
             
             ConfigEntries.Add(MiniMapPosition = config.Bind(
                 MiniMapTitle,
@@ -721,6 +754,33 @@ namespace DynamicMaps.Config
                 new ConfigDescription(
                     "What corner is the mini-map displayed in",
                     null,
+                    new ConfigurationManagerAttributes())));
+
+            ConfigEntries.Add(MiniMapPositionHotkey = config.Bind(
+                MiniMapTitle,
+                "Move mini-map hotkey",
+                new KeyboardShortcut(KeyCode.Z, KeyCode.LeftControl, KeyCode.LeftShift),
+                new ConfigDescription(
+                    "Show the cursor to drag the mini-map, then press again to save its position. Movement input is disabled while editing position.",
+                    null,
+                    new ConfigurationManagerAttributes())));
+
+            ConfigEntries.Add(MiniMapCustomPositionX = config.Bind(
+                MiniMapTitle,
+                "Custom mini-map position horizontal",
+                0.5f,
+                new ConfigDescription(
+                    "Horizontal center position from left (0) to right (1)",
+                    new AcceptableValueRange<float>(0f, 1f),
+                    new ConfigurationManagerAttributes())));
+
+            ConfigEntries.Add(MiniMapCustomPositionY = config.Bind(
+                MiniMapTitle,
+                "Custom mini-map position vertical",
+                0.5f,
+                new ConfigDescription(
+                    "Vertical center position from bottom (0) to top (1)",
+                    new AcceptableValueRange<float>(0f, 1f),
                     new ConfigurationManagerAttributes())));
             
             ConfigEntries.Add(MiniMapSizeX = config.Bind(
@@ -744,7 +804,7 @@ namespace DynamicMaps.Config
             ConfigEntries.Add(MiniMapScreenOffsetX = config.Bind(
                 MiniMapTitle,
                 "Mini-map offset horizontal",
-                0.0f,
+                10.0f,
                 new ConfigDescription(
                     "Horizontal Offset from the edge (These values update according to screen resolution, REQUIRES RESTART IF YOU CHANGED YOUR RESOLUTION)",
                     new AcceptableValueRange<float>(-Screen.width / 4f, Screen.width),
@@ -753,7 +813,7 @@ namespace DynamicMaps.Config
             ConfigEntries.Add(MiniMapScreenOffsetY = config.Bind(
                 MiniMapTitle,
                 "Mini-map offset vertical",
-                0.0f,
+                10.0f,
                 new ConfigDescription(
                     "Vertical offset from the edge (These values update according to screen resolution, REQUIRES RESTART IF YOU CHANGED YOUR RESOLUTION)",
                     new AcceptableValueRange<float>(-Screen.height / 4f, Screen.height),
@@ -885,7 +945,7 @@ namespace DynamicMaps.Config
             ConfigEntries.Add(ContainerLootItemColor = config.Bind(
                 MarkerColors,
                 "Wishlisted container loot marker color",
-                new Color(0.77f, 0.81f, 0.7f),
+                new Color(0.98f, 0.81f, 0.007f),
                 new ConfigDescription(
                     "Color of wish listed item markers inside world containers",
                     null,

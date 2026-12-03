@@ -7,6 +7,7 @@ using DynamicMaps.DynamicMarkers;
 using EFT;
 using EFT.Interactive;
 using EFT.InventoryLogic;
+using DynamicMaps.Utils;
 using HarmonyLib;
 
 namespace DynamicMaps.Patches
@@ -23,6 +24,9 @@ namespace DynamicMaps.Patches
         [PatchPostfix]
         public static void PatchPostfix(GameWorld __instance)
         {
+            GameUtils.SetRaidDetails();
+            Plugin.Instance?.TryAttachToRaidCanvas();
+
             // Start tracking corpse looting for this raid, even if the map is never opened
             CorpseLootTracker.Start();
 
@@ -71,8 +75,8 @@ namespace DynamicMaps.Patches
                 }
             }
             GameStartedPatch.HiddenStashes.Clear();
-
             CorpseLootTracker.Stop();
+            GameUtils.ClearRaidDetails();
         }
     }
 
@@ -99,7 +103,6 @@ namespace DynamicMaps.Patches
         protected override MethodBase GetTargetMethod()
         {
             return AccessTools.Method(typeof(LootItem), nameof(LootItem.Init));
-            //return typeof(GameWorld).GetMethod("RegisterLoot").MakeGenericMethod(typeof(LootItem));
         }
 
         [PatchPostfix]

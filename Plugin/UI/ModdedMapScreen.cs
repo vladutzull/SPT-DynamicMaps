@@ -42,12 +42,18 @@ namespace DynamicMaps.UI
         
         private MapScrollRect _scrollRect;
         private Mask _scrollMask;
+        private CircleMaskImage _scrollMaskImage;
+        private Outline _miniMapOutline;
+        private CircleMapOutline _circleMapOutline;
+        private RectTransform _miniMapOutlineRect;
+        private RectTransform _circleMapOutlineRect;
         private MapView _mapView;
         private LevelSelectSlider _levelSelectSlider;
         private MapSelectDropdown _mapSelectDropdown;
         private CursorPositionText _cursorPositionText;
         private PlayerPositionText _playerPositionText;
         private MapPeekComponent _peekComponent;
+        private GameObject _raidCanvas;
         private RectTransform _mainParent;
         private MapDisplayMode _mode;
         
@@ -63,6 +69,8 @@ namespace DynamicMaps.UI
         private MapViewportState _transitionFromState;
         private MapLayout _transitionFromLayout;
         private MapLayout _targetLayout;
+        private bool _editingMiniMapPosition;
+        private Vector2 _miniMapEditPosition;
         
         private RectTransform RectTransform
         {
@@ -118,9 +126,29 @@ namespace DynamicMaps.UI
             _mapView = MapView.Create(scrollMaskGo, "MapView");
 
             // set up mask; size will be set later in Raid/NoRaid
-            var scrollMaskImage = scrollMaskGo.AddComponent<Image>();
-            scrollMaskImage.color = new Color(0f, 0f, 0f, 0.5f);
+            _scrollMaskImage = scrollMaskGo.AddComponent<CircleMaskImage>();
+            _scrollMaskImage.color = new Color(0f, 0f, 0f, 0.5f);
             _scrollMask = scrollMaskGo.AddComponent<Mask>();
+            
+            // outline
+            var outlineGo = UIUtils.CreateUIGameObject(scrollRectGo, "MiniMapOutline");
+            outlineGo.transform.SetAsFirstSibling();
+            _miniMapOutlineRect = outlineGo.GetRectTransform();
+            var outlineImage = outlineGo.AddComponent<Image>();
+            outlineImage.color = Color.clear;
+            outlineImage.raycastTarget = false;
+            _miniMapOutline = outlineGo.AddComponent<Outline>();
+            _miniMapOutline.effectColor = Color.black;
+            _miniMapOutline.useGraphicAlpha = false;
+            _miniMapOutline.enabled = false;
+            
+            var circleOutlineGo = UIUtils.CreateUIGameObject(scrollRectGo, "CircleOutline");
+            circleOutlineGo.transform.SetAsLastSibling();
+            _circleMapOutlineRect = circleOutlineGo.GetRectTransform();
+            _circleMapOutline = circleOutlineGo.AddComponent<CircleMapOutline>();
+            _circleMapOutline.color = Color.black;
+            _circleMapOutline.raycastTarget = false;
+            _circleMapOutline.enabled = false;
 
             // set up scroll rect
             _scrollRect = scrollRectGo.AddComponent<MapScrollRect>();
@@ -192,6 +220,11 @@ namespace DynamicMaps.UI
                 _scrollRect.OnDragCallback = null;
             }
             GameWorldOnDestroyPatch.OnRaidEnd -= OnRaidEnd;
+            
+            if (_raidCanvas != null)
+            {
+                Destroy(_raidCanvas);
+            }
         }
 
         private void Update()
@@ -371,7 +404,9 @@ namespace DynamicMaps.UI
                 RectTransform.anchorMin = new Vector2(0.5f, 0.5f);
                 RectTransform.anchorMax = RectTransform.anchorMin;
                 RectTransform.pivot = RectTransform.anchorMin;
-                RectTransform.sizeDelta = Singleton<CommonUI>.Instance.InventoryScreen.GetRectTransform().rect.size;
+                RectTransform.sizeDelta = mode == MapDisplayMode.Main
+                    ? Singleton<CommonUI>.Instance.InventoryScreen.GetRectTransform().rect.size
+                    : GetRaidCanvasSize();
                 RectTransform.anchoredPosition = Vector2.zero;
                 RectTransform.localScale = Vector3.one;
                 _scrollRect.GetRectTransform().anchorMin = Vector2.zero;
@@ -381,6 +416,10 @@ namespace DynamicMaps.UI
                 _scrollRect.StopMovement();
                 _scrollRect.enabled = false;
                 _mode = mode;
+                _mapView.GetComponent<GraphicRaycaster>().enabled = mode == MapDisplayMode.Main;
+                
+                ApplyMiniMapShape();
+                
                 _isShown = true;
                 gameObject.SetActive(true);
                 PositionControls();
@@ -469,6 +508,9 @@ namespace DynamicMaps.UI
             
             _transitionProgress = 1f;
             _mode = MapDisplayMode.Hidden;
+            _mapView.GetComponent<GraphicRaycaster>().enabled = false;
+            _miniMapOutline.enabled = false;
+            _circleMapOutline.enabled = false;
             _isShown = false;
             _scrollRect?.StopMovement();
             gameObject.SetActive(false);
@@ -522,6 +564,16 @@ namespace DynamicMaps.UI
                 mask.pivot = mask.anchorMin;
                 mask.sizeDelta = layout.Size;
                 mask.anchoredPosition = layout.Position;
+                _miniMapOutlineRect.anchorMin = mask.anchorMin;
+                _miniMapOutlineRect.anchorMax = mask.anchorMax;
+                _miniMapOutlineRect.pivot = mask.pivot;
+                _miniMapOutlineRect.sizeDelta = layout.Size;
+                _miniMapOutlineRect.anchoredPosition = layout.Position;
+                _circleMapOutlineRect.anchorMin = mask.anchorMin;
+                _circleMapOutlineRect.anchorMax = mask.anchorMax;
+                _circleMapOutlineRect.pivot = mask.pivot;
+                _circleMapOutlineRect.sizeDelta = layout.Size;
+                _circleMapOutlineRect.anchoredPosition = layout.Position;
             }
             finally
             {
@@ -531,7 +583,10 @@ namespace DynamicMaps.UI
 
         private MapLayout GetLayout(MapDisplayMode mode)
         {
-            var size = Singleton<CommonUI>.Instance.InventoryScreen.GetRectTransform().rect.size;
+            var size = mode == MapDisplayMode.Main
+                ? Singleton<CommonUI>.Instance.InventoryScreen.GetRectTransform().rect.size
+                : GetRaidCanvasSize();
+            
             if (mode == MapDisplayMode.Main)
             {
                 return new MapLayout
@@ -540,6 +595,7 @@ namespace DynamicMaps.UI
                     Position = GameUtils.IsInRaid() ? MaskPositionInRaid : MaskPositionOutOfRaid
                 };
             }
+            
             if (mode == MapDisplayMode.Peek)
             {
                 return new MapLayout
@@ -548,16 +604,133 @@ namespace DynamicMaps.UI
                     Position = Vector2.zero
                 };
             }
-            var miniSize = new Vector2(Settings.MiniMapSizeX.Value, Settings.MiniMapSizeY.Value);
+            
+            var miniSize = Settings.MiniMapShape.Value == EMiniMapShape.Circle
+                ? Vector2.one * Mathf.Min(Settings.MiniMapSizeX.Value, Settings.MiniMapSizeY.Value)
+                : new Vector2(Settings.MiniMapSizeX.Value, Settings.MiniMapSizeY.Value);
+
+            if (_editingMiniMapPosition || Settings.MiniMapPosition.Value == EMiniMapPosition.Custom)
+            {
+                var position = _editingMiniMapPosition
+                    ? _miniMapEditPosition
+                    : new Vector2((Settings.MiniMapCustomPositionX.Value - 0.5f) * size.x,
+                        (Settings.MiniMapCustomPositionY.Value - 0.5f) * size.y);
+                
+                return new MapLayout
+                {
+                    Size = miniSize,
+                    Position = ClampMiniMapPosition(position, miniSize, size)
+                };
+            }
+            
             var corner = ConvertEnumToScreenPos(Settings.MiniMapPosition.Value);
-            var offset = new Vector2(Settings.MiniMapScreenOffsetX.Value, Settings.MiniMapScreenOffsetY.Value)
-                * ConvertEnumToScenePivot(Settings.MiniMapPosition.Value);
+            var offset = new Vector2(Settings.MiniMapScreenOffsetX.Value, Settings.MiniMapScreenOffsetY.Value) * ConvertEnumToScenePivot(Settings.MiniMapPosition.Value);
+            
             return new MapLayout
             {
-                Size = miniSize,
-                Position = (corner - new Vector2(0.5f, 0.5f)) * size + offset
-                    + (new Vector2(0.5f, 0.5f) - corner) * miniSize
+                Size = miniSize, 
+                Position = (corner - new Vector2(0.5f, 0.5f)) * size + offset + (new Vector2(0.5f, 0.5f) - corner) * miniSize
             };
+        }
+
+        private Vector2 GetRaidCanvasSize()
+        {
+            var scale = _raidCanvas != null ? _raidCanvas.GetComponent<Canvas>().scaleFactor : 1f;
+            
+            return new Vector2(Screen.width, Screen.height) / Mathf.Max(scale, 0.0001f);
+        }
+
+        private static Vector2 ClampMiniMapPosition(Vector2 position, Vector2 miniSize, Vector2 canvasSize)
+        {
+            var limit = Vector2.Max(Vector2.zero, (canvasSize - miniSize) * 0.5f);
+            
+            return new Vector2(Mathf.Clamp(position.x, -limit.x, limit.x), Mathf.Clamp(position.y, -limit.y, limit.y));
+        }
+
+        internal Vector2 MiniMapCenter
+        {
+            get => _targetLayout.Position;
+        }
+
+        internal bool BeginMiniMapPositionEdit()
+        {
+            if (_mode != MapDisplayMode.Mini || IsTransitioning)
+            {
+                return false;
+            }
+
+            _miniMapEditPosition = _targetLayout.Position;
+            _editingMiniMapPosition = true;
+            return true;
+        }
+
+        internal bool ContainsMiniMapPoint(Vector2 point)
+        {
+            var offset = point - _targetLayout.Position;
+            
+            if (Settings.MiniMapShape.Value == EMiniMapShape.Circle)
+            {
+                return offset.sqrMagnitude <= _targetLayout.Size.x * _targetLayout.Size.x * 0.25f;
+            }
+
+            return Mathf.Abs(offset.x) <= _targetLayout.Size.x * 0.5f && Mathf.Abs(offset.y) <= _targetLayout.Size.y * 0.5f;
+        }
+
+        internal void SetMiniMapEditPosition(Vector2 position)
+        {
+            if (!_editingMiniMapPosition)
+            {
+                return;
+            }
+
+            _miniMapEditPosition = ClampMiniMapPosition(position, _targetLayout.Size, GetRaidCanvasSize());
+            _targetLayout.Position = _miniMapEditPosition;
+            ApplyLayout(_targetLayout);
+        }
+
+        internal void SaveMiniMapPositionEdit()
+        {
+            if (!_editingMiniMapPosition)
+            {
+                return;
+            }
+
+            var size = GetRaidCanvasSize();
+            
+            Settings.MiniMapCustomPositionX.Value = Mathf.Clamp01(_miniMapEditPosition.x / size.x + 0.5f);
+            Settings.MiniMapCustomPositionY.Value = Mathf.Clamp01(_miniMapEditPosition.y / size.y + 0.5f);
+            Settings.MiniMapPosition.Value = EMiniMapPosition.Custom;
+            
+            _editingMiniMapPosition = false;
+            _targetLayout = GetLayout(MapDisplayMode.Mini);
+            
+            ApplyLayout(_targetLayout);
+        }
+
+        internal void CancelMiniMapPositionEdit()
+        {
+            if (!_editingMiniMapPosition)
+            {
+                return;
+            }
+
+            _editingMiniMapPosition = false;
+
+            if (_mode != MapDisplayMode.Mini)
+            {
+                return;
+            }
+            
+            _targetLayout = GetLayout(_mode);
+            ApplyLayout(_targetLayout);
+        }
+
+        private void ApplyMiniMapShape()
+        {
+            var circle = _mode == MapDisplayMode.Mini && Settings.MiniMapShape.Value == EMiniMapShape.Circle;
+            _scrollMaskImage.Circle = circle;
+            _miniMapOutline.enabled = _mode == MapDisplayMode.Mini && !circle && Settings.MiniMapSquareOutlineSize.Value > 0f;
+            _circleMapOutline.enabled = circle && Settings.MiniMapCircleOutlineSize.Value > 0f;
         }
 
         private void PositionControls()
@@ -630,7 +803,10 @@ namespace DynamicMaps.UI
 
         private void OnRaidEnd()
         {
+            _peekComponent?.CancelMiniMapPositionEdit();
+            FreecamSupport.Clear();
             HideDisplay();
+            
             foreach (var provider in _dynamicMarkerProviders.Values)
             {
                 try
@@ -642,10 +818,13 @@ namespace DynamicMaps.UI
                     Plugin.Log.LogError($"Failed to clear raid markers: {e}");
                 }
             }
-            if (_peekComponent != null)
+            
+            if (_raidCanvas != null)
             {
-                Destroy(_peekComponent.gameObject);
+                Destroy(_raidCanvas);
             }
+            
+            _raidCanvas = null;
             _peekComponent = null;
             _mapView.UnloadMap();
             InvalidateControllers(null);
@@ -706,12 +885,20 @@ namespace DynamicMaps.UI
             _mainController.ReadConfig();
             _miniController.ReadConfig();
             _transitionAnimations = Settings.MapTransitionEnabled.Value;
+            
+            var squareOutlineSize = Settings.MiniMapSquareOutlineSize.Value;
+            _miniMapOutline.effectDistance = new Vector2(squareOutlineSize, -squareOutlineSize);
+            _circleMapOutline.Thickness = Settings.MiniMapCircleOutlineSize.Value;
+            ApplyMiniMapShape();
+            
             if (_peekComponent != null)
             {
                 _peekComponent.PeekShortcut = Settings.PeekShortcut.Value;
                 _peekComponent.HoldForPeek = Settings.HoldForPeek.Value;
                 _peekComponent.HideMinimapShortcut = Settings.MiniMapShowOrHide.Value;
+                _peekComponent.PositionHotkey = Settings.MiniMapPositionHotkey.Value;
             }
+            
             if (_isShown && !_changingMode)
             {
                 var layout = GetLayout(_mode);
@@ -725,9 +912,10 @@ namespace DynamicMaps.UI
             AddRemoveMarkerProvider<QuestMarkerProvider>(Settings.ShowQuestsInRaid.Value);
             AddRemoveMarkerProvider<LockedDoorMarkerMutator>(Settings.ShowLockedDoorStatus.Value);
             AddRemoveMarkerProvider<BackpackMarkerProvider>(Settings.ShowDroppedBackpackInRaid.Value);
-            AddRemoveMarkerProvider<BtrMarkerProvider>(Settings.ShowBTRInRaid.Value);
+            AddRemoveMarkerProvider<BtrMarkerProvider>(Settings.ShowBtrInRaid.Value);
             AddRemoveMarkerProvider<AirdropMarkerProvider>(Settings.ShowAirdropsInRaid.Value);
-            AddRemoveMarkerProvider<LootMarkerProvider>(Settings.ShowWishListItemsInRaid.Value);
+            AddRemoveMarkerProvider<LooseLootMarkerProvider>(Settings.ShowWishListItemsInRaid.Value);
+            AddRemoveMarkerProvider<ContainerLootMarkerProvider>(Settings.ShowWishListItemsInRaid.Value && Settings.ShowWishListItemsInContainers.Value);
             AddRemoveMarkerProvider<HiddenStashMarkerProvider>(Settings.ShowHiddenStashesInRaid.Value);
             AddRemoveMarkerProvider<TransitMarkerProvider>(Settings.ShowTransitPointsInRaid.Value);
             AddRemoveMarkerProvider<SecretMarkerProvider>(Settings.ShowSecretPointsInRaid.Value);
@@ -740,8 +928,11 @@ namespace DynamicMaps.UI
 
             if (Settings.ShowWishListItemsInRaid.Value)
             {
-                GetMarkerProvider<LootMarkerProvider>()
-                    .RefreshMarkers();
+                GetMarkerProvider<LooseLootMarkerProvider>().RefreshMarkers();
+                if (Settings.ShowWishListItemsInContainers.Value)
+                {
+                    GetMarkerProvider<ContainerLootMarkerProvider>().RefreshMarkers();
+                }
             }
 
             if (Settings.ShowHiddenStashesInRaid.Value)
@@ -802,6 +993,7 @@ namespace DynamicMaps.UI
                                  || Settings.ShowOtherCorpsesInRaid.Value;
 
             AddRemoveMarkerProvider<CorpseMarkerProvider>(needCorpseMarkers);
+            
             if (needCorpseMarkers)
             {
                 var provider = GetMarkerProvider<CorpseMarkerProvider>();
@@ -820,17 +1012,43 @@ namespace DynamicMaps.UI
             }
         }
 
-        internal void TryAddPeekComponent(EftBattleUIScreen battleUI)
+        internal void TryAddPeekComponent()
         {
             if (_peekComponent != null)
             {
                 return;
             }
+            
             if (_mainParent == null)
             {
                 _mainParent = ParentTransform;
             }
-            _peekComponent = MapPeekComponent.Create(battleUI.gameObject);
+            
+            _raidCanvas = new GameObject("DynamicMapsRaidCanvas", typeof(RectTransform), typeof(Canvas));
+            _raidCanvas.transform.SetParent(Plugin.Instance.transform, false);
+            
+            var canvas = _raidCanvas.GetComponent<Canvas>();
+            var sourceCanvas = Singleton<CommonUI>.Instance.EftBattleUIScreen?.GetComponentInParent<Canvas>() ?? Singleton<CommonUI>.Instance.GetComponentInParent<Canvas>();
+            canvas.renderMode = RenderMode.ScreenSpaceOverlay;
+            
+            if (sourceCanvas != null)
+            {
+                canvas.sortingOrder = sourceCanvas.sortingOrder + 1;
+                canvas.scaleFactor = sourceCanvas.scaleFactor;
+                var sourceScaler = sourceCanvas.GetComponent<CanvasScaler>();
+                
+                if (sourceScaler != null)
+                {
+                    var scaler = _raidCanvas.AddComponent<CanvasScaler>();
+                    scaler.uiScaleMode = sourceScaler.uiScaleMode;
+                    scaler.referenceResolution = sourceScaler.referenceResolution;
+                    scaler.screenMatchMode = sourceScaler.screenMatchMode;
+                    scaler.matchWidthOrHeight = sourceScaler.matchWidthOrHeight;
+                    scaler.referencePixelsPerUnit = sourceScaler.referencePixelsPerUnit;
+                }
+            }
+            
+            _peekComponent = MapPeekComponent.Create(_raidCanvas);
             _peekComponent.MapScreen = this;
             ReadConfig();
         }
@@ -874,6 +1092,7 @@ namespace DynamicMaps.UI
             {
                 return;
             }
+            
             Plugin.Log.LogInfo($"MapScreen: Loading map {mapDef.DisplayName}");
             try
             {
@@ -900,9 +1119,11 @@ namespace DynamicMaps.UI
                 InvalidateControllers(null);
                 return;
             }
+            
             InvalidateControllers(mapDef);
             _mapChanged = true;
             _mapSelectDropdown.OnLoadMap(mapDef);
+            
             foreach (var provider in _dynamicMarkerProviders.Values)
             {
                 try
@@ -914,6 +1135,7 @@ namespace DynamicMaps.UI
                     Plugin.Log.LogError($"Failed to change map markers: {e}");
                 }
             }
+            
             if (_isShown && !_changingMode)
             {
                 RequestMode(_mode, false, true);
@@ -922,8 +1144,7 @@ namespace DynamicMaps.UI
 
         private void PrecacheMapLayerImages()
         {
-            Singleton<CommonUI>.Instance.StartCoroutine(
-                PrecacheCoroutine(_mapSelectDropdown.GetMapDefs()));
+            Singleton<CommonUI>.Instance.StartCoroutine(PrecacheCoroutine(_mapSelectDropdown.GetMapDefs()));
         }
 
         private static IEnumerator PrecacheCoroutine(IEnumerable<MapDef> mapDefs)
@@ -958,4 +1179,5 @@ namespace DynamicMaps.UI
         }
 
     }
+
 }
