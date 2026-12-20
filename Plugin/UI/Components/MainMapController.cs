@@ -20,7 +20,7 @@ namespace DynamicMaps.UI.Components
         
         private bool _hasRetainedPosition;
         private float _levelTimer;
-        private bool _peekLevelChanged;
+        private bool _manualLevelSelected;
         
         private bool _zoomDirty = true;
         private bool _zoomInputActive;
@@ -68,6 +68,7 @@ namespace DynamicMaps.UI.Components
             _viewport.Invalidate(definition);
             _hasRetainedPosition = false;
             _levelTimer = 0f;
+            _manualLevelSelected = false;
             _centering = false;
             _scrollTarget = 0f;
             _zoomInputActive = false;
@@ -81,7 +82,7 @@ namespace DynamicMaps.UI.Components
             _scrollTarget = 0f;
             _centering = false;
             _levelTimer = 0f;
-            _peekLevelChanged = false;
+            _manualLevelSelected = false;
             
             if (!inRaid)
             {
@@ -147,6 +148,7 @@ namespace DynamicMaps.UI.Components
 
         internal void ChangeLevel(int level)
         {
+            _manualLevelSelected = true;
             _viewport.State.Level = level;
         }
 
@@ -166,7 +168,7 @@ namespace DynamicMaps.UI.Components
             
             if (!allowInput)
             {
-                UpdatePlayerLevel(view, player, deltaTime, peek);
+                UpdatePlayerLevel(view, player, deltaTime);
                 return;
             }
 
@@ -175,19 +177,11 @@ namespace DynamicMaps.UI.Components
             if (Settings.ChangeMapLevelUpHotkey.Value.BetterIsDown())
             {
                 levelDelta++;
-                if (peek)
-                {
-                    _peekLevelChanged = true;
-                }
             }
             
             if (Settings.ChangeMapLevelDownHotkey.Value.BetterIsDown())
             {
                 levelDelta--;
-                if (peek)
-                {
-                    _peekLevelChanged = true;
-                }
             }
             
             var wheel = !peek && !dropdownOpen ? Input.GetAxis("Mouse ScrollWheel") : 0f;
@@ -199,6 +193,7 @@ namespace DynamicMaps.UI.Components
             
             if (levelDelta != 0)
             {
+                _manualLevelSelected = true;
                 _viewport.ChangeLevelBy(levelDelta);
             }
 
@@ -313,7 +308,7 @@ namespace DynamicMaps.UI.Components
                 CommitZoom();
                 _zoomInputActive = false;
             }
-            UpdatePlayerLevel(view, player, deltaTime, peek);
+            UpdatePlayerLevel(view, player, deltaTime);
         }
 
         internal void SelectPlayerLevel(MapView view, Player player)
@@ -324,9 +319,10 @@ namespace DynamicMaps.UI.Components
             }
         }
 
-        private void UpdatePlayerLevel(MapView view, Player player, float deltaTime, bool peek)
+        private void UpdatePlayerLevel(MapView view, Player player, float deltaTime)
         {
-            if (!_autoLevel || !GameUtils.IsInRaid() || peek && _peekLevelChanged)
+            // Manual level selection (slider/hotkey) wins until the map is closed and reopened
+            if (!_autoLevel || !GameUtils.IsInRaid() || _manualLevelSelected)
             {
                 return;
             }
