@@ -43,7 +43,8 @@ namespace DynamicMaps.UI
         private readonly MiniMapController _miniController = new();
         private readonly ExternalMapRegistrationHandler _externalMaps = new();
         
-        private readonly Vector3[] _maskCorners = new Vector3[4];
+        private Vector3 _maskWorldMin;
+        private Vector3 _maskWorldMax;
         private readonly Dictionary<Type, IDynamicMarkerProvider> _dynamicMarkerProviders = new();
         
         private MapScrollRect _scrollRect;
@@ -497,7 +498,12 @@ namespace DynamicMaps.UI
                 
                 if (wasVisible)
                 {
-                    _scrollMask.GetRectTransform().GetWorldCorners(_maskCorners);
+                    // GetWorldCorners takes an Il2CppStructArray, so passing a managed array only fills
+                    // a temporary copy. Transform the rect corners directly to get the real world corners.
+                    var maskTransform = _scrollMask.GetRectTransform();
+                    var maskRect = maskTransform.rect;
+                    _maskWorldMin = maskTransform.TransformPoint(new Vector3(maskRect.xMin, maskRect.yMin));
+                    _maskWorldMax = maskTransform.TransformPoint(new Vector3(maskRect.xMax, maskRect.yMax));
                 }
                 
                 if (previousMode != mode || (IsExternalMode(mode) && _displayedExternalMap != _externalMaps.Active))
@@ -623,8 +629,8 @@ namespace DynamicMaps.UI
                 if (wasVisible && !_mapChanged && animate && _transitionAnimations
                     && !IsExternalMode(previousMode) && !IsExternalMode(mode))
                 {
-                    var lower = RectTransform.InverseTransformPoint(_maskCorners[0]);
-                    var upper = RectTransform.InverseTransformPoint(_maskCorners[2]);
+                    var lower = RectTransform.InverseTransformPoint(_maskWorldMin);
+                    var upper = RectTransform.InverseTransformPoint(_maskWorldMax);
                     
                     _transitionFromLayout = new MapLayout
                     {
