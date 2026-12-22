@@ -1,4 +1,5 @@
-using BepInEx.Configuration;
+using System;
+using BepInEx.Unity.IL2CPP.Configuration;
 using Comfort.Common;
 using DynamicMaps.Config;
 using DynamicMaps.Utils;
@@ -13,6 +14,12 @@ namespace DynamicMaps.UI.Components
 {
     internal class MapPeekComponent : MonoBehaviour
     {
+        public MapPeekComponent(IntPtr pointer) : base(pointer)
+        {
+        }
+
+        // Reserve a separate flag so closing the minimap cannot clear Notes or Console input.
+        private const UIEventSystem.EInputEnabler MiniMapInputEnabler = (UIEventSystem.EInputEnabler)4;
         public ModdedMapScreen MapScreen { get; set; }
         internal RectTransform RectTransform { get; private set; }
         
@@ -41,6 +48,11 @@ namespace DynamicMaps.UI.Components
         internal bool ShouldShowMiniMap
         {
             get => Settings.MiniMapEnabled.Value && !_isMiniMapHidden;
+        }
+        private MapDisplayMode NormalDisplayMode
+        {
+            get => MapScreen.HasExternalDisplay ? MapScreen.ExternalDisplayMode
+                : ShouldShowMiniMap ? MapDisplayMode.Mini : MapDisplayMode.Hidden;
         }
 
         internal static MapPeekComponent Create(GameObject parent)
@@ -125,7 +137,7 @@ namespace DynamicMaps.UI.Components
                     }
                     
                     _inputTree.Add(_positionInputNode);
-                    UIEventSystem.Instance.SetTemporaryStatus(true);
+                    UIEventSystem.Instance.SetTemporaryStatus(MiniMapInputEnabler, true);
                     _cursorWasVisible = Cursor.visible;
                     SetCursorVisible(true);
                     _aimBinding = ControlSettingsGroup.GetKeyGroup(Singleton<SettingsManager>.Instance.Control.Settings.UserKeyBindings.Value, EGameKey.Aim);
@@ -192,7 +204,7 @@ namespace DynamicMaps.UI.Components
             }
             if (!IsPeeking)
             {
-                MapScreen.RequestMode(ShouldShowMiniMap ? MapDisplayMode.Mini : MapDisplayMode.Hidden, true);
+                MapScreen.RequestMode(NormalDisplayMode, true);
             }
         }
 
@@ -256,7 +268,7 @@ namespace DynamicMaps.UI.Components
             _inputTree = null;
             _aimBinding = null;
             
-            UIEventSystem.Instance.SetTemporaryStatus(false);
+            UIEventSystem.Instance.SetTemporaryStatus(MiniMapInputEnabler, false);
             SetCursorVisible(_cursorWasVisible);
         }
 
@@ -289,7 +301,7 @@ namespace DynamicMaps.UI.Components
         {
             if (IsPeeking)
             {
-                MapScreen.RequestMode(ShouldShowMiniMap ? MapDisplayMode.Mini : MapDisplayMode.Hidden, true);
+                MapScreen.RequestMode(NormalDisplayMode, true);
             }
         }
     }

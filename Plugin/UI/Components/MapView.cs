@@ -6,12 +6,17 @@ using DynamicMaps.Data;
 using DynamicMaps.Utils;
 using EFT;
 using UnityEngine;
+using UnityEngine.EventSystems;
 using UnityEngine.UI;
 
 namespace DynamicMaps.UI.Components
 {
     public class MapView : MonoBehaviour
     {
+        public MapView(IntPtr pointer) : base(pointer)
+        {
+        }
+
         private static readonly Vector2 MarkerSize = new Vector2(30, 30);
 
         public event Action<int> OnLevelSelected;
@@ -29,6 +34,8 @@ namespace DynamicMaps.UI.Components
         private GameObject MapLayerContainer { get; set; }
 
         private float _zoomCurrent = 1f;
+        private float _markerScale = 1f;
+        private MapMarker _hoveredMarker;
 
         private readonly List<MapMarker> _markers = [];
         private readonly List<MapLayer> _layers = [];
@@ -55,6 +62,38 @@ namespace DynamicMaps.UI.Components
             MapMarkerContainer.transform.SetAsLastSibling();
         }
 
+        private void LateUpdate()
+        {
+            var eventSystem = EventSystem.current;
+            var inputModule = eventSystem != null ? eventSystem.currentInputModule : null;
+            var pointerInput = inputModule?.TryCast<PointerInputModule>();
+            var pointer = pointerInput?.GetLastPointerEventData(PointerInputModule.kMouseLeftId);
+            var target = pointer?.pointerCurrentRaycast.gameObject;
+            var marker = target != null ? target.GetComponentInParent<MapMarker>() : null;
+            if (marker != null && marker.ContainingMapView != this)
+                marker = null;
+
+            SetHoveredMarker(marker);
+        }
+
+        private void OnDisable()
+        {
+            SetHoveredMarker(null);
+        }
+
+        private void SetHoveredMarker(MapMarker marker)
+        {
+            if (_hoveredMarker == marker)
+                return;
+
+            if (_hoveredMarker != null)
+                _hoveredMarker.HideRevealedLabel();
+
+            _hoveredMarker = marker;
+            if (_hoveredMarker != null)
+                _hoveredMarker.RevealLabel();
+        }
+
         private void OnDestroy()
         {
             TextureUtils.ClearMapCache();
@@ -67,6 +106,8 @@ namespace DynamicMaps.UI.Components
                 return;
             }
 
+            marker.SetMarkerScale(_markerScale);
+
             // hook marker position changed event up, so that when markers change position, they get notified
             // about layer status
             marker.OnPositionChanged += UpdateLayerBound;
@@ -75,6 +116,20 @@ namespace DynamicMaps.UI.Components
             marker.ContainingMapView = this;
 
             _markers.Add(marker);
+        }
+
+        internal void SetMarkerScale(float scale)
+        {
+            if (Mathf.Approximately(_markerScale, scale))
+            {
+                return;
+            }
+
+            _markerScale = scale;
+            foreach (var marker in _markers)
+            {
+                marker.SetMarkerScale(scale);
+            }
         }
 
         public MapMarker AddMapMarker(MapMarkerDef markerDef)
@@ -95,16 +150,14 @@ namespace DynamicMaps.UI.Components
             return marker;
         }
 
-        public TransformMapMarker AddTransformMarker(Transform followingTransform, string markerName, string category, Color color,
-                                                     string imagePath, Vector2 size, Sprite sprite = null)
+        public TransformMapMarker AddTransformMarker(Transform followingTransform, string markerName, string category, Color color, string imagePath, Vector2 size, Sprite sprite = null)
         {
             var marker = TransformMapMarker.Create(followingTransform, MapMarkerContainer, imagePath, color, markerName, category, size, -CoordinateRotation, 1f/_zoomCurrent, sprite);
             AddMapMarker(marker);
             return marker;
         }
 
-        public TransformMapMarker AddTransformMarker(Transform followingTransform, string markerName, string category, Color color,
-                                                     Sprite sprite)
+        public TransformMapMarker AddTransformMarker(Transform followingTransform, string markerName, string category, Color color, Sprite sprite)
         {
             return AddTransformMarker(followingTransform, markerName, category, color, null, MarkerSize, sprite);
         }
@@ -153,6 +206,9 @@ namespace DynamicMaps.UI.Components
             {
                 return;
             }
+
+            if (_hoveredMarker == marker)
+                SetHoveredMarker(null);
 
             _markers.Remove(marker);
             marker.OnPositionChanged -= UpdateLayerBound;
@@ -408,7 +464,9 @@ namespace DynamicMaps.UI.Components
         Hidden,
         Main,
         Peek,
-        Mini
+        Mini,
+        ExternalMini,
+        ExternalMain
     }
 
 }

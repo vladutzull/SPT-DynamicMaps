@@ -5,13 +5,16 @@ using DynamicMaps.Data;
 using DynamicMaps.Utils;
 using TMPro;
 using UnityEngine;
-using UnityEngine.EventSystems;
 using UnityEngine.UI;
 
 namespace DynamicMaps.UI.Components
 {
-    public class MapMarker : MonoBehaviour, ILayerBound, IPointerEnterHandler, IPointerExitHandler
+    public class MapMarker : MonoBehaviour, ILayerBound
     {
+        public MapMarker(IntPtr pointer) : base(pointer)
+        {
+        }
+
         // TODO: this seems... not great?
         private static Dictionary<string, Dictionary<LayerStatus, float>> CategoryImageAlphaLayerStatus { get; }
             = new()
@@ -126,6 +129,7 @@ namespace DynamicMaps.UI.Components
         }
 
         private Vector2 _size = new Vector2(30f, 30f);
+        private float _markerScale = 1f;
         public Vector2 Size
         {
             get
@@ -136,10 +140,27 @@ namespace DynamicMaps.UI.Components
             set
             {
                 _size = value;
-                RectTransform.sizeDelta = _size;
-                Image.GetRectTransform().sizeDelta = _size;
-                Label.GetRectTransform().sizeDelta = _size * LabelSizeMultiplier;
+                ApplySize();
             }
+        }
+
+        internal void SetMarkerScale(float scale)
+        {
+            if (Mathf.Approximately(_markerScale, scale))
+            {
+                return;
+            }
+
+            _markerScale = scale;
+            ApplySize();
+        }
+
+        private void ApplySize()
+        {
+            var size = _size * _markerScale;
+            RectTransform.sizeDelta = size;
+            Image.GetRectTransform().sizeDelta = size;
+            Label.GetRectTransform().sizeDelta = _size * LabelSizeMultiplier;
         }
 
         protected Dictionary<LayerStatus, float> ImageAlphaLayerStatus { get; set; } = new()
@@ -332,7 +353,7 @@ namespace DynamicMaps.UI.Components
             gameObject.SetActive(labelAlpha > 0f || imageAlpha > 0f);
         }
 
-        public void OnPointerEnter(PointerEventData eventData)
+        internal void RevealLabel()
         {
             TrySetOutlineAndResize();
 
@@ -341,7 +362,7 @@ namespace DynamicMaps.UI.Components
             HandleNewLayerStatus(LayerStatus.FullReveal);
         }
 
-        public void OnPointerExit(PointerEventData eventData)
+        internal void HideRevealedLabel()
         {
             _isInFullReveal = false;
             OnPositionChanged?.Invoke(this);

@@ -12,6 +12,10 @@ namespace DynamicMaps.UI.Controls
 {
     public class MapSelectDropdown : MonoBehaviour
     {
+        public MapSelectDropdown(IntPtr pointer) : base(pointer)
+        {
+        }
+
         private static readonly HashSet<string> AcceptableJsonExtensions = ["json", "jsonc"];
 
         public event Action<MapDef> OnMapSelected;
@@ -73,7 +77,13 @@ namespace DynamicMaps.UI.Controls
                 return;
             }
 
-            _dropdown.Show(_selectableMapDefs.Select(def => def.DisplayName));
+            var options = new Il2CppSystem.Collections.Generic.List<string>();
+            foreach (var def in _selectableMapDefs)
+            {
+                options.Add(def.DisplayName);
+            }
+
+            _dropdown.Show(options);
 
             gameObject.SetActive(_selectableMapDefs.Count > 1);
         }
@@ -173,6 +183,26 @@ namespace DynamicMaps.UI.Controls
         public bool HasMapForLocation(string location)
         {
             return !string.IsNullOrWhiteSpace(location) && _mapDefs.Values.Any(x => x.MapInternalNames.Contains(location, StringComparer.OrdinalIgnoreCase));
+        }
+
+        internal MapDef GetPreferredMapDef(string location)
+        {
+            if (string.IsNullOrWhiteSpace(location))
+            {
+                return null;
+            }
+
+            var choices = GetMapChoices(location);
+            if (choices.TryGetValue(Settings.GetPreferredMap(location), out var preferred))
+            {
+                return preferred;
+            }
+
+            foreach (var fallback in choices.Values)
+            {
+                return fallback;
+            }
+            return null;
         }
 
         public void LoadPreferredMap(string location)

@@ -2,11 +2,12 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Reflection;
-using SPT.Reflection.Patching;
+using SPTushonka.Reflection.Patching;
 using DynamicMaps.DynamicMarkers;
 using EFT;
 using EFT.Interactive;
 using EFT.InventoryLogic;
+using Il2CppInterop.Runtime.InteropTypes.Arrays;
 using DynamicMaps.Utils;
 using HarmonyLib;
 
@@ -51,7 +52,7 @@ namespace DynamicMaps.Patches
 
         protected override MethodBase GetTargetMethod()
         {
-            return AccessTools.Method(typeof(GameWorld), nameof(GameWorld.OnDestroy));
+            return AccessTools.Method(typeof(ClientGameWorld), nameof(ClientGameWorld.OnDestroy));
         }
 
         [PatchPrefix]
@@ -102,7 +103,8 @@ namespace DynamicMaps.Patches
 
         protected override MethodBase GetTargetMethod()
         {
-            return AccessTools.Method(typeof(LootItem), nameof(LootItem.Init));
+            return AccessTools.Method(typeof(LootItem), nameof(LootItem.Init),
+                [typeof(Item), typeof(string), typeof(GameWorld), typeof(bool), typeof(Il2CppReferenceArray<MongoID>), typeof(string), typeof(bool)]);
         }
 
         [PatchPostfix]
@@ -119,8 +121,7 @@ namespace DynamicMaps.Patches
 
         protected override MethodBase GetTargetMethod()
         {
-            return typeof(GameWorld).GetMethods(BindingFlags.Public | BindingFlags.Instance)
-                .First(m => m.Name == "DestroyLoot" && m.GetParameters().FirstOrDefault(p => p.Name == "loot") != null);
+            return AccessTools.Method(typeof(GameWorld), nameof(GameWorld.DestroyLoot), [typeof(IKillable)]);
         }
 
         [PatchPrefix]

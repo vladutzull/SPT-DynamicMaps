@@ -1,3 +1,4 @@
+using Il2CppInterop.Runtime;
 using System;
 using System.Collections;
 using System.Collections.Generic;
@@ -21,6 +22,10 @@ namespace DynamicMaps.UI
 {
     public class ModdedMapScreen : MonoBehaviour
     {
+        public ModdedMapScreen(IntPtr pointer) : base(pointer)
+        {
+        }
+
         private const string MapRelPath = "Maps";
         private static readonly Vector2 LevelSliderPosition = new(15f, 750f);
         private static readonly Vector2 MapSelectDropdownPosition = new(-780f, -50f);
@@ -36,6 +41,7 @@ namespace DynamicMaps.UI
 
         private readonly MainMapController _mainController = new();
         private readonly MiniMapController _miniController = new();
+        private readonly ExternalMapRegistrationHandler _externalMaps = new();
         
         private readonly Vector3[] _maskCorners = new Vector3[4];
         private readonly Dictionary<Type, IDynamicMarkerProvider> _dynamicMarkerProviders = new();
@@ -55,6 +61,7 @@ namespace DynamicMaps.UI
         private MapPeekComponent _peekComponent;
         private GameObject _raidCanvas;
         private RectTransform _mainParent;
+        private ExternalMapRegistrationHandler.Registration _displayedExternalMap;
         private MapDisplayMode _mode;
         
         private bool _isShown;
@@ -92,22 +99,46 @@ namespace DynamicMaps.UI
         {
             get => _mode;
         }
+        internal bool HasExternalDisplay
+        {
+            get => _externalMaps.Active != null;
+        }
+        internal MapDisplayMode ExternalDisplayMode
+        {
+            get => _externalMaps.Active?.Kind == ExternalMapKind.Main
+                ? MapDisplayMode.ExternalMain : MapDisplayMode.ExternalMini;
+        }
+        public bool IsExternalDisplayVisible
+        {
+            get => IsExternalMode(_mode) && _isShown && gameObject.activeInHierarchy;
+        }
         public bool IsShowingMapScreen { get; private set; }
         public static DmServerConfig ServerConfig;
 
         public class DmServerConfig
         {
-            public bool AllowShowFriendlyPlayerMarkersInRaid;
-            public bool AllowShowEnemyPlayerMarkersInRaid;
-            public bool AllowShowBossMarkersInRaid;
-            public bool AllowShowScavMarkersInRaid;
-            public bool AllowShowNonVanillaBotMarkersInRaid;
+            public bool AllowShowFriendlyPlayerMarkersInRaid { get; set; }
+            public bool AllowShowEnemyPlayerMarkersInRaid { get; set; }
+            public bool AllowShowBossMarkersInRaid { get; set; }
+            public bool AllowShowScavMarkersInRaid { get; set; }
+            public bool AllowShowNonVanillaBotMarkersInRaid { get; set; }
         }
 
         private struct MapLayout
         {
             internal Vector2 Position;
             internal Vector2 Size;
+        }
+
+        private static bool IsExternalMode(MapDisplayMode mode)
+        {
+            return mode == MapDisplayMode.ExternalMini || mode == MapDisplayMode.ExternalMain;
+        }
+
+        private bool CanInteractWithExternalMain
+        {
+            get => _mode == MapDisplayMode.ExternalMain && _displayedExternalMap != null
+                && _displayedExternalMap.InputEnabled;
         }
 
         internal static ModdedMapScreen Create(GameObject parent)
@@ -146,8 +177,6 @@ namespace DynamicMaps.UI
             circleOutlineGo.transform.SetAsLastSibling();
             _circleMapOutlineRect = circleOutlineGo.GetRectTransform();
             _circleMapOutline = circleOutlineGo.AddComponent<CircleMapOutline>();
-            _circleMapOutline.color = Color.black;
-            _circleMapOutline.raycastTarget = false;
             _circleMapOutline.enabled = false;
 
             // set up scroll rect
@@ -159,17 +188,22 @@ namespace DynamicMaps.UI
             _scrollRect.content = _mapView.RectTransform;
             _scrollRect.OnDragCallback = () =>
             {
-                if (!_applyingViewportState && !_changingMode && !IsTransitioning && _mode == MapDisplayMode.Main)
+                if (!_applyingViewportState && !_changingMode && !IsTransitioning
+                    && (_mode == MapDisplayMode.Main || CanInteractWithExternalMain))
                 {
-                    _mainController.AcceptDrag(_mapView);
-                    ApplyDisplayedViewportState(_mainController.State);
+                    var controller = CanInteractWithExternalMain
+                        ? _displayedExternalMap.MainController : _mainController;
+                    controller.AcceptDrag(_mapView);
+                    ApplyDisplayedViewportState(controller.State);
                 }
             };
             _scrollRect.OnBeginDragCallback = () =>
             {
-                if (_mode == MapDisplayMode.Main && !IsTransitioning)
+                if ((_mode == MapDisplayMode.Main || CanInteractWithExternalMain) && !IsTransitioning)
                 {
-                    _mainController.AcceptDrag(_mapView);
+                    var controller = CanInteractWithExternalMain
+                        ? _displayedExternalMap.MainController : _mainController;
+                    controller.AcceptDrag(_mapView);
                 }
             };
             // create map controls
@@ -209,7 +243,6 @@ namespace DynamicMaps.UI
             
             // load initial maps from path
             _mapSelectDropdown.LoadMapDefsFromPath(MapRelPath);
-            PrecacheMapLayerImages();
         }
 
         private void OnDestroy()
@@ -220,6 +253,7 @@ namespace DynamicMaps.UI
                 _scrollRect.OnDragCallback = null;
             }
             GameWorldOnDestroyPatch.OnRaidEnd -= OnRaidEnd;
+            _externalMaps.Clear();
             
             if (_raidCanvas != null)
             {
@@ -229,8 +263,18 @@ namespace DynamicMaps.UI
 
         private void Update()
         {
+            if (_externalMaps.RemoveDestroyedHosts())
+            {
+                RefreshExternalDisplay();
+            }
             if (!_isShown)
             {
+                return;
+            }
+            if (IsExternalMode(_mode) && _externalMaps.Active == null)
+            {
+                RequestMode(_peekComponent != null && _peekComponent.ShouldShowMiniMap
+                    ? MapDisplayMode.Mini : MapDisplayMode.Hidden, false);
                 return;
             }
             if (GameUtils.IsInRaid() && (!EnsureInRaidMapAvailable() || !GameUtils.ShouldShowMapInRaid()))
@@ -239,7 +283,8 @@ namespace DynamicMaps.UI
                 return;
             }
             var layout = GetLayout(_mode);
-            if (layout.Size != _targetLayout.Size || layout.Position != _targetLayout.Position)
+            if (layout.Size != _targetLayout.Size || layout.Position != _targetLayout.Position
+                || (IsExternalMode(_mode) && transform.parent != _externalMaps.Active?.Host))
             {
                 RequestMode(_mode, false, true);
             }
@@ -261,7 +306,7 @@ namespace DynamicMaps.UI
             {
                 ApplyDisplayedViewportState(DestinationViewportState());
             }
-            _scrollRect.enabled = _mode == MapDisplayMode.Main && !IsTransitioning;
+            _scrollRect.enabled = (_mode == MapDisplayMode.Main || CanInteractWithExternalMain) && !IsTransitioning;
             if (Settings.DumpInfoHotkey.Value.BetterIsDown())
             {
                 DumpUtils.DumpExtracts();
@@ -294,7 +339,99 @@ namespace DynamicMaps.UI
         {
             IsShowingMapScreen = false;
             var restoreMiniMap = _peekComponent != null && _peekComponent.WasMiniMapActive && _peekComponent.ShouldShowMiniMap;
-            RequestMode(restoreMiniMap ? MapDisplayMode.Mini : MapDisplayMode.Hidden, true);
+            RequestMode(HasExternalDisplay ? ExternalDisplayMode
+                : restoreMiniMap ? MapDisplayMode.Mini : MapDisplayMode.Hidden, true);
+        }
+
+        public MapDef GetPreferredMapDef(string locationId)
+        {
+            return _mapSelectDropdown?.GetPreferredMapDef(locationId);
+        }
+
+        public bool TryRegisterExternalMap(string ownerId, RectTransform host, string kind)
+        {
+            ExternalMapKind mapKind;
+            if (string.Equals(kind, "Mini", StringComparison.OrdinalIgnoreCase))
+            {
+                mapKind = ExternalMapKind.Mini;
+            }
+            else if (string.Equals(kind, "Main", StringComparison.OrdinalIgnoreCase))
+            {
+                mapKind = ExternalMapKind.Main;
+            }
+            else
+            {
+                return false;
+            }
+
+            if (string.IsNullOrWhiteSpace(ownerId)
+                || host == null || host.IsChildOf(transform) || host.rect.width <= 0f || host.rect.height <= 0f
+                || _peekComponent == null || !GameUtils.HasActiveRaidDetails()
+                || !EnsureInRaidMapAvailable() || !GameUtils.ShouldShowMapInRaid())
+            {
+                return false;
+            }
+
+            _externalMaps.RemoveDestroyedHosts();
+            if (_externalMaps.Register(ownerId, host, mapKind))
+            {
+                _peekComponent.CancelMiniMapPositionEdit();
+                RefreshExternalDisplay();
+            }
+            return true;
+        }
+
+        public void UnregisterExternalMap(string ownerId)
+        {
+            if (!string.IsNullOrWhiteSpace(ownerId) && _externalMaps.Unregister(ownerId))
+            {
+                RefreshExternalDisplay();
+            }
+        }
+
+        public bool SetExternalMapInputEnabled(string ownerId, bool enabled)
+        {
+            var registration = _externalMaps.Get(ownerId);
+            if (registration == null || registration.Kind != ExternalMapKind.Main
+                || (enabled && !IsExternalMapVisible(ownerId)))
+            {
+                return false;
+            }
+            registration.InputEnabled = enabled;
+            if (_displayedExternalMap == registration && _mode == MapDisplayMode.ExternalMain)
+            {
+                UpdateExternalInteraction();
+            }
+            return true;
+        }
+
+        public bool IsExternalMapVisible(string ownerId)
+        {
+            return IsExternalDisplayVisible && _externalMaps.Active?.OwnerId == ownerId;
+        }
+
+        private void RefreshExternalDisplay()
+        {
+            if (!IsExternalMode(_mode))
+            {
+                return;
+            }
+
+            var mode = HasExternalDisplay ? ExternalDisplayMode
+                : _peekComponent != null && _peekComponent.ShouldShowMiniMap
+                    ? MapDisplayMode.Mini : MapDisplayMode.Hidden;
+            if (mode == _mode && _displayedExternalMap == _externalMaps.Active)
+            {
+                return;
+            }
+            RequestMode(mode, false, mode == _mode);
+        }
+
+        private void UpdateExternalInteraction()
+        {
+            var enabled = _mode == MapDisplayMode.Main || CanInteractWithExternalMain;
+            _mapView.GetComponent<GraphicRaycaster>().enabled = enabled;
+            _scrollRect.enabled = enabled && !IsTransitioning;
         }
 
         internal bool EnsureInRaidMapAvailable()
@@ -325,7 +462,8 @@ namespace DynamicMaps.UI
 
         internal void RequestMode(MapDisplayMode mode, bool animate, bool resize = false)
         {
-            if (_changingMode || (!resize && _mode == mode))
+            if (_changingMode || (!resize && _mode == mode
+                && (!IsExternalMode(mode) || _displayedExternalMap == _externalMaps.Active)))
             {
                 return;
             }
@@ -341,7 +479,8 @@ namespace DynamicMaps.UI
                 _mainParent = ParentTransform;
             }
             
-            var targetParent = mode == MapDisplayMode.Main ? _mainParent : _peekComponent?.RectTransform;
+            var targetParent = mode == MapDisplayMode.Main ? _mainParent
+                : IsExternalMode(mode) ? _externalMaps.Active?.Host : _peekComponent?.RectTransform;
             if (targetParent == null)
             {
                 return;
@@ -351,6 +490,7 @@ namespace DynamicMaps.UI
             try
             {
                 var previousMode = _mode;
+                var previousExternalMap = _displayedExternalMap;
                 var wasVisible = _isShown;
                 var fromState = _mapView.CaptureViewportState();
                 var oldScale = RectTransform.lossyScale.x;
@@ -360,7 +500,7 @@ namespace DynamicMaps.UI
                     _scrollMask.GetRectTransform().GetWorldCorners(_maskCorners);
                 }
                 
-                if (previousMode != mode)
+                if (previousMode != mode || (IsExternalMode(mode) && _displayedExternalMap != _externalMaps.Active))
                 {
                     if (previousMode == MapDisplayMode.Mini)
                     {
@@ -369,6 +509,18 @@ namespace DynamicMaps.UI
                     else if (previousMode == MapDisplayMode.Main || previousMode == MapDisplayMode.Peek)
                     {
                         _mainController.Close();
+                    }
+                    else if (previousMode == MapDisplayMode.ExternalMini)
+                    {
+                        _displayedExternalMap?.MiniController.Close();
+                    }
+                    else if (previousMode == MapDisplayMode.ExternalMain)
+                    {
+                        _displayedExternalMap?.MainController.Close();
+                        if (_displayedExternalMap != null)
+                        {
+                            _displayedExternalMap.InputEnabled = false;
+                        }
                     }
                 }
                 if (!_isShown)
@@ -406,7 +558,7 @@ namespace DynamicMaps.UI
                 RectTransform.pivot = RectTransform.anchorMin;
                 RectTransform.sizeDelta = mode == MapDisplayMode.Main
                     ? Singleton<CommonUI>.Instance.InventoryScreen.GetRectTransform().rect.size
-                    : GetRaidCanvasSize();
+                    : IsExternalMode(mode) ? targetParent.rect.size : GetRaidCanvasSize();
                 RectTransform.anchoredPosition = Vector2.zero;
                 RectTransform.localScale = Vector3.one;
                 _scrollRect.GetRectTransform().anchorMin = Vector2.zero;
@@ -416,7 +568,8 @@ namespace DynamicMaps.UI
                 _scrollRect.StopMovement();
                 _scrollRect.enabled = false;
                 _mode = mode;
-                _mapView.GetComponent<GraphicRaycaster>().enabled = mode == MapDisplayMode.Main;
+                _displayedExternalMap = IsExternalMode(mode) ? _externalMaps.Active : null;
+                UpdateExternalInteraction();
                 
                 ApplyMiniMapShape();
                 
@@ -428,22 +581,32 @@ namespace DynamicMaps.UI
                 var player = GameUtils.GetMainPlayer();
                 if (mode == MapDisplayMode.Mini)
                 {
-                    _miniController.Open(definition, _targetLayout.Size);
+                    var mainMapSize = GetLayout(MapDisplayMode.Main).Size;
+                    var maximumZoom = MainMapViewport.GetFitZoom(definition, mainMapSize) * MainMapViewport.ZoomRange;
+                    _miniController.Open(definition, _targetLayout.Size, maximumZoom);
+                }
+                else if (mode == MapDisplayMode.ExternalMini)
+                {
+                    _displayedExternalMap.MiniController.Open(definition, _targetLayout.Size);
                 }
                 else
                 {
-                    if (resize && previousMode == mode && !_mapChanged)
+                    var controller = mode == MapDisplayMode.ExternalMain
+                        ? _displayedExternalMap.MainController : _mainController;
+                    var sameController = previousMode == mode && (mode != MapDisplayMode.ExternalMain
+                        || _displayedExternalMap == previousExternalMap);
+                    if (resize && sameController && !_mapChanged)
                     {
-                        _mainController.Resize(definition, _targetLayout.Size);
+                        controller.Resize(definition, _targetLayout.Size);
                     }
                     else
                     {
-                        _mainController.Open(definition, _targetLayout.Size, player, GameUtils.IsInRaid());
+                        controller.Open(definition, _targetLayout.Size, player, GameUtils.IsInRaid());
                     }
                     
-                    if (GameUtils.IsInRaid() && !(resize && previousMode == mode))
+                    if (GameUtils.IsInRaid() && !(resize && sameController))
                     {
-                        _mainController.SelectPlayerLevel(_mapView, player);
+                        controller.SelectPlayerLevel(_mapView, player);
                     }
                 }
                 UpdateActiveMap(player, false);
@@ -457,7 +620,8 @@ namespace DynamicMaps.UI
                     mode == MapDisplayMode.Main && !GameUtils.IsInRaid() && _mapSelectDropdown.GetMapDefs().Count() > 1);
                 _transitionProgress = 1f;
                 
-                if (wasVisible && !_mapChanged && animate && _transitionAnimations)
+                if (wasVisible && !_mapChanged && animate && _transitionAnimations
+                    && !IsExternalMode(previousMode) && !IsExternalMode(mode))
                 {
                     var lower = RectTransform.InverseTransformPoint(_maskCorners[0]);
                     var upper = RectTransform.InverseTransformPoint(_maskCorners[2]);
@@ -481,7 +645,7 @@ namespace DynamicMaps.UI
                     ApplyDisplayedViewportState(DestinationViewportState());
                 }
                 _mapChanged = false;
-                _scrollRect.enabled = mode == MapDisplayMode.Main && !IsTransitioning;
+                UpdateExternalInteraction();
             }
             finally
             {
@@ -502,12 +666,23 @@ namespace DynamicMaps.UI
                 case MapDisplayMode.Mini:
                     _miniController.Close();
                     break;
+                case MapDisplayMode.ExternalMini:
+                    _displayedExternalMap?.MiniController.Close();
+                    break;
+                case MapDisplayMode.ExternalMain:
+                    _displayedExternalMap?.MainController.Close();
+                    if (_displayedExternalMap != null)
+                    {
+                        _displayedExternalMap.InputEnabled = false;
+                    }
+                    break;
             }
 
             SetProviderVisibility(false, _providersInRaid);
             
             _transitionProgress = 1f;
             _mode = MapDisplayMode.Hidden;
+            _displayedExternalMap = null;
             _mapView.GetComponent<GraphicRaycaster>().enabled = false;
             _miniMapOutline.enabled = false;
             _circleMapOutline.enabled = false;
@@ -528,15 +703,30 @@ namespace DynamicMaps.UI
                 case MapDisplayMode.Mini:
                     _miniController.UpdateMap(_mapView, player, Time.deltaTime, allowInput);
                     break;
+                case MapDisplayMode.ExternalMini:
+                    _displayedExternalMap?.MiniController.UpdateMap(_mapView, player, Time.deltaTime, false);
+                    break;
                 case MapDisplayMode.Main:
                 case MapDisplayMode.Peek:
                     _mainController.UpdateMap(_mapView, player, Time.deltaTime, _mode == MapDisplayMode.Peek, allowInput, _mode == MapDisplayMode.Main && _mapSelectDropdown.isActiveAndEnabled && _mapSelectDropdown.IsDropdownOpen());
+                    break;
+                case MapDisplayMode.ExternalMain:
+                    _displayedExternalMap?.MainController.UpdateMap(_mapView, player, Time.deltaTime, false,
+                        allowInput && CanInteractWithExternalMain, false);
                     break;
             }
         }
 
         private MapViewportState DestinationViewportState()
         {
+            if (_mode == MapDisplayMode.ExternalMini)
+            {
+                return _displayedExternalMap.MiniController.State;
+            }
+            if (_mode == MapDisplayMode.ExternalMain)
+            {
+                return _displayedExternalMap.MainController.State;
+            }
             return _mode == MapDisplayMode.Mini ? _miniController.State : _mainController.State;
         }
 
@@ -585,7 +775,7 @@ namespace DynamicMaps.UI
         {
             var size = mode == MapDisplayMode.Main
                 ? Singleton<CommonUI>.Instance.InventoryScreen.GetRectTransform().rect.size
-                : GetRaidCanvasSize();
+                : IsExternalMode(mode) ? _externalMaps.Active.Host.rect.size : GetRaidCanvasSize();
             
             if (mode == MapDisplayMode.Main)
             {
@@ -596,7 +786,7 @@ namespace DynamicMaps.UI
                 };
             }
             
-            if (mode == MapDisplayMode.Peek)
+            if (mode == MapDisplayMode.Peek || IsExternalMode(mode))
             {
                 return new MapLayout
                 {
@@ -799,6 +989,7 @@ namespace DynamicMaps.UI
         {
             _mainController.Invalidate(definition);
             _miniController.Invalidate(definition);
+            _externalMaps.Invalidate(definition);
         }
 
         private void OnRaidEnd()
@@ -806,6 +997,7 @@ namespace DynamicMaps.UI
             _peekComponent?.CancelMiniMapPositionEdit();
             FreecamSupport.Clear();
             HideDisplay();
+            _externalMaps.Clear();
             
             foreach (var provider in _dynamicMarkerProviders.Values)
             {
@@ -884,6 +1076,8 @@ namespace DynamicMaps.UI
         {
             _mainController.ReadConfig();
             _miniController.ReadConfig();
+            _externalMaps.ReadConfig();
+            _mapView.SetMarkerScale(Settings.MarkerScale.Value);
             _transitionAnimations = Settings.MapTransitionEnabled.Value;
             
             var squareOutlineSize = Settings.MiniMapSquareOutlineSize.Value;
@@ -1024,8 +1218,8 @@ namespace DynamicMaps.UI
                 _mainParent = ParentTransform;
             }
             
-            _raidCanvas = new GameObject("DynamicMapsRaidCanvas", typeof(RectTransform), typeof(Canvas));
-            _raidCanvas.transform.SetParent(Plugin.Instance.transform, false);
+            _raidCanvas = new GameObject("DynamicMapsRaidCanvas", Il2CppType.Of<RectTransform>(), Il2CppType.Of<Canvas>());
+            DontDestroyOnLoad(_raidCanvas);
             
             var canvas = _raidCanvas.GetComponent<Canvas>();
             var sourceCanvas = Singleton<CommonUI>.Instance.EftBattleUIScreen?.GetComponentInParent<Canvas>() ?? Singleton<CommonUI>.Instance.GetComponentInParent<Canvas>();
@@ -1141,43 +1335,6 @@ namespace DynamicMaps.UI
                 RequestMode(_mode, false, true);
             }
         }
-
-        private void PrecacheMapLayerImages()
-        {
-            Singleton<CommonUI>.Instance.StartCoroutine(PrecacheCoroutine(_mapSelectDropdown.GetMapDefs()));
-        }
-
-        private static IEnumerator PrecacheCoroutine(IEnumerable<MapDef> mapDefs)
-        {
-            foreach (var mapDef in mapDefs)
-            {
-                if (mapDef.IsAddon)
-                {
-                    continue;
-                }
-
-                foreach (var layerDef in mapDef.Layers.Values)
-                {
-                    // just load sprite to cache it, one a frame
-                    Plugin.Log.LogInfo($"Precaching sprite: {layerDef.ImagePath}");
-                    if (!System.IO.Path.GetExtension(layerDef.ImagePath).Equals(".svg", StringComparison.OrdinalIgnoreCase))
-                    {
-                        continue;
-                    }
-                    
-                    try
-                    {
-                        SvgUtils.GetOrLoadCachedSprite(layerDef);
-                    }
-                    catch (Exception e)
-                    {
-                        Plugin.Log.LogError($"Failed to precache {layerDef.ImagePath}: {e}");
-                    }
-                    yield return null;
-                }
-            }
-        }
-
     }
 
 }

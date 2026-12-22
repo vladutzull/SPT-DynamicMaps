@@ -11,6 +11,7 @@ namespace DynamicMaps.UI.Components
     internal sealed class MainMapController
     {
         private readonly MainMapViewport _viewport = new();
+        private readonly bool _saveZoom;
         
         private bool _retainPosition;
         private bool _autoCenter;
@@ -20,7 +21,7 @@ namespace DynamicMaps.UI.Components
         
         private bool _hasRetainedPosition;
         private float _levelTimer;
-        private bool _manualLevelSelected;
+        private bool _levelChangedByUser;
         
         private bool _zoomDirty = true;
         private bool _zoomInputActive;
@@ -35,6 +36,11 @@ namespace DynamicMaps.UI.Components
         private float _centerTime;
         private MapViewportState _centerFrom;
         private MapViewportState _centerTo;
+
+        internal MainMapController(bool saveZoom = true)
+        {
+            _saveZoom = saveZoom;
+        }
 
         internal MapViewportState State
         {
@@ -68,7 +74,7 @@ namespace DynamicMaps.UI.Components
             _viewport.Invalidate(definition);
             _hasRetainedPosition = false;
             _levelTimer = 0f;
-            _manualLevelSelected = false;
+            _levelChangedByUser = false;
             _centering = false;
             _scrollTarget = 0f;
             _zoomInputActive = false;
@@ -82,7 +88,7 @@ namespace DynamicMaps.UI.Components
             _scrollTarget = 0f;
             _centering = false;
             _levelTimer = 0f;
-            _manualLevelSelected = false;
+            _levelChangedByUser = false;
             
             if (!inRaid)
             {
@@ -148,8 +154,8 @@ namespace DynamicMaps.UI.Components
 
         internal void ChangeLevel(int level)
         {
-            _manualLevelSelected = true;
             _viewport.State.Level = level;
+            _levelChangedByUser = true;
         }
 
         internal void UpdateMap(MapView view, Player player, float deltaTime, bool peek, bool allowInput, bool dropdownOpen)
@@ -193,8 +199,8 @@ namespace DynamicMaps.UI.Components
             
             if (levelDelta != 0)
             {
-                _manualLevelSelected = true;
                 _viewport.ChangeLevelBy(levelDelta);
+                _levelChangedByUser = true;
             }
 
             if (GameUtils.IsInRaid() && Settings.CenterOnPlayerHotkey.Value.BetterIsDown() && FreecamSupport.TryGetViewpoint(player, out var centerViewpoint))
@@ -255,11 +261,9 @@ namespace DynamicMaps.UI.Components
                 {
                     focus = MathUtils.ConvertToMapPosition(zoomViewpoint.Position);
                 }
-                else if (_zoomToMouse)
+                else if (_zoomToMouse && TryGetCursorMapPosition(view, out var cursorPosition))
                 {
-                    RectTransformUtility.ScreenPointToLocalPointInRectangle(
-                        view.RectTransform, Input.mousePosition, null, out var localPoint);
-                    focus = localPoint;
+                    focus = cursorPosition;
                 }
                 
                 _viewport.ZoomAround(_viewport.State.Zoom * (1f + keyboardZoom * _zoomSpeed * deltaTime), focus);
@@ -274,8 +278,8 @@ namespace DynamicMaps.UI.Components
                     _scrollTarget = _viewport.State.Zoom;
                 }
                 _scrollTarget = Mathf.Clamp(_scrollTarget * (1f + wheel * 1.75f), _viewport.ZoomMin, _viewport.ZoomMax);
-                RectTransformUtility.ScreenPointToLocalPointInRectangle(view.RectTransform, Input.mousePosition, null, out var localPoint);
-                _scrollFocus = localPoint;
+                _scrollFocus = TryGetCursorMapPosition(view, out var cursorPosition)
+                    ? cursorPosition : _viewport.State.Center;
                 _zoomInputActive = true;
             }
 
@@ -321,8 +325,7 @@ namespace DynamicMaps.UI.Components
 
         private void UpdatePlayerLevel(MapView view, Player player, float deltaTime)
         {
-            // Manual level selection (slider/hotkey) wins until the map is closed and reopened
-            if (!_autoLevel || !GameUtils.IsInRaid() || _manualLevelSelected)
+            if (!_autoLevel || !GameUtils.IsInRaid() || _levelChangedByUser)
             {
                 return;
             }
@@ -365,12 +368,31 @@ namespace DynamicMaps.UI.Components
                 return;
             }
             _requestedZoom = _viewport.NormalizedZoom;
-            Settings.ZoomMainMap.Value = _requestedZoom;
+            if (_saveZoom)
+            {
+                Settings.ZoomMainMap.Value = _requestedZoom;
+            }
+        }
+
+        private static bool TryGetCursorMapPosition(MapView view, out Vector2 position)
+        {
+            var canvas = view.GetComponentInParent<Canvas>()?.rootCanvas;
+            var camera = canvas != null && canvas.renderMode != RenderMode.ScreenSpaceOverlay
+                ? canvas.worldCamera : null;
+            if (canvas != null && canvas.renderMode != RenderMode.ScreenSpaceOverlay && camera == null)
+            {
+                position = default;
+                return false;
+            }
+            return RectTransformUtility.ScreenPointToLocalPointInRectangle(
+                view.RectTransform, Input.mousePosition, camera, out position);
         }
     }
 
     internal sealed class MainMapViewport
     {
+        internal const float ZoomRange = 10f;
+
         internal MapDef Definition { get; private set; }
         internal bool Initialized { get; private set; }
         internal MapViewportState State;
@@ -394,12 +416,17 @@ namespace DynamicMaps.UI.Components
             
             Definition = definition;
             
-            var mapSize = MathUtils.GetRotatedRectangle(definition.Bounds.Max - definition.Bounds.Min, definition.CoordinateRotation);
-            ZoomMin = Mathf.Min(size.x / mapSize.x, size.y / mapSize.y) / 1.1f;
-            ZoomMax = ZoomMin * 10f;
+            ZoomMin = GetFitZoom(definition, size);
+            ZoomMax = ZoomMin * ZoomRange;
             
             SetNormalizedZoom(normalizedZoom);
             Initialized = true;
+        }
+
+        internal static float GetFitZoom(MapDef definition, Vector2 size)
+        {
+            var mapSize = MathUtils.GetRotatedRectangle(definition.Bounds.Max - definition.Bounds.Min, definition.CoordinateRotation);
+            return Mathf.Min(size.x / mapSize.x, size.y / mapSize.y) / 1.1f;
         }
 
         internal void SetNormalizedZoom(float normalizedZoom)

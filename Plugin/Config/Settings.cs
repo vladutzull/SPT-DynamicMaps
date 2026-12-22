@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using BepInEx.Configuration;
+using BepInEx.Unity.IL2CPP.Configuration;
 using DynamicMaps.ExternalModSupport;
 using DynamicMaps.Utils;
 using UnityEngine;
@@ -40,6 +41,7 @@ namespace DynamicMaps.Config
 
         private const string DynamicMarkerTitle = "2. Dynamic Markers";
         public static ConfigEntry<string> MarkerPack;
+        public static ConfigEntry<float> MarkerScale;
         public static ConfigEntry<bool> ShowPlayerMarker;
         public static ConfigEntry<bool> ShowFriendlyPlayerMarkersInRaid;
         public static ConfigEntry<bool> ShowEnemyPlayerMarkersInRaid;
@@ -314,6 +316,15 @@ namespace DynamicMaps.Config
                 new ConfigDescription(
                     "PNG marker icons used for all maps. Missing icons use the default pack. Restart after installing addons with markers.",
                     new AcceptableValueList<string>(markerPacks.ToArray()),
+                    new ConfigurationManagerAttributes())));
+
+            ConfigEntries.Add(MarkerScale = config.Bind(
+                DynamicMarkerTitle,
+                "Marker Scale",
+                1f,
+                new ConfigDescription(
+                    "Scale marker icons on all map displays. 1 is the default size.",
+                    new AcceptableValueRange<float>(0.5f, 2f),
                     new ConfigurationManagerAttributes())));
 
             ConfigEntries.Add(ShowPlayerMarker = config.Bind(
@@ -833,7 +844,7 @@ namespace DynamicMaps.Config
                 "Mini map zoom",
                 0.33f,
                 new ConfigDescription(
-                    "What zoom level should be used for the mini map. (0 is fully zoomed out, and 15 is fully zoomed in)",
+                    "What zoom level should be used for the mini map. (0 is fully zoomed out, and 1 is fully zoomed in)",
                     new AcceptableValueRange<float>(0f, 1f),
                     new ConfigurationManagerAttributes())));
 
